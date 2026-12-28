@@ -1,0 +1,3 @@
+# sarif_to_findings.py comes from sdlc-plugin-template at this commit. CI compares the two.
+# Change it there first, then copy it here with its tests and update the commit.
+template_commit: 098b7d17d5af233af81545f3856d65a21db016b3

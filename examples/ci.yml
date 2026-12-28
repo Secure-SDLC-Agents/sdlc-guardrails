@@ -1,0 +1,26 @@
+# .github/workflows/ci.yml of a linked Node application.
+# Replace <commit-sha> with the full commit of a sdlc-guardrails release. Dependabot or Renovate updates it.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    permissions:
+      contents: read
+      security-events: write
+    uses: Secure-SDLC-Agents/sdlc-guardrails/.github/workflows/scan.yml@<commit-sha> # v0.1.0
+
+  node-quality:
+    permissions:
+      contents: read
+    uses: Secure-SDLC-Agents/sdlc-guardrails/.github/workflows/node-quality.yml@<commit-sha> # v0.1.0

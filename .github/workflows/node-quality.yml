@@ -1,0 +1,63 @@
+# Reusable workflow: lint, type check and unit tests of a Node application (fast tier).
+# It enforces TEST-001. Usage: README.md.
+name: node-quality
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Folder with package.json and the lockfile
+        type: string
+        default: "."
+      node-version:
+        description: Node.js version
+        type: string
+        default: "24"
+      lint-script:
+        description: Lint script in package.json
+        type: string
+        default: lint
+      typecheck-script:
+        description: Type check script in package.json; without one, tsc --noEmit runs when there is a tsconfig.json
+        type: string
+        default: typecheck
+      test-script:
+        description: Unit test script in package.json
+        type: string
+        default: test
+
+permissions: {}
+
+jobs:
+  node-quality:
+    name: Lint, types and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # this job runs the application's own code, so it gets nothing else
+    steps:
+      - name: Check out the application
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: app
+          persist-credentials: false
+      - name: Check out these guardrails, at the commit the caller pinned
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: guardrails
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager-cache: false
+      - name: Lint, type check and unit tests
+        env:
+          DIRECTORY: ${{ inputs.working-directory }}
+          LINT: ${{ inputs.lint-script }}
+          TYPECHECK: ${{ inputs.typecheck-script }}
+          TEST: ${{ inputs.test-script }}
+        run: >-
+          python3 guardrails/scripts/node_quality.py --project "app/$DIRECTORY"
+          --lint "$LINT" --typecheck "$TYPECHECK" --test "$TEST"

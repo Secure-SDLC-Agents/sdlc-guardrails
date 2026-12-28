@@ -1,0 +1,1 @@
+{ "rules": { "*": { "control": "APPSEC-020", "severity": "critical" } } }

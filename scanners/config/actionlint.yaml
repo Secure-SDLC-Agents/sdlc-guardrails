@@ -1,0 +1,3 @@
+# Used instead of .github/actionlint.yaml in the scanned repository, which can switch checks off.
+self-hosted-runner:
+  labels: []
