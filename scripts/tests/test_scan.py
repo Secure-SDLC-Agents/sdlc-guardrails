@@ -112,7 +112,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(self.run_scan()[0], 1)
 
     def test_findings_carry_the_control_and_severity_of_the_map(self) -> None:
-        self.answer("gitleaks", result("aws-access-token", level="note"))
+        self.leak((self.save("src/a.js", "x"), "src/a.js", 1))
         self.run_scan()
         found = json.loads((self.project / ".sdlc/findings/ci-gitleaks.json").read_text())["findings"][0]
         self.assertEqual((found["control"], found["severity"]), ("APPSEC-020", "critical"))
@@ -221,6 +221,71 @@ class ScanTests(unittest.TestCase):
         self.run_scan()
         found = json.loads((self.project / ".sdlc/findings/ci-semgrep.json").read_text())["findings"]
         self.assertEqual([(item["location"]["path"], item["severity"], item["control"]) for item in found], [("src/big file.JS", "high", "APPSEC-030")])
+
+    def ids(self, name: str) -> list:
+        """The ids that a scan writes for the scanner `name`."""
+        self.assertEqual(self.run_scan("--only", name)[0], 0)
+        return [item["id"] for item in json.loads((self.project / f".sdlc/findings/ci-{name}.json").read_text())["findings"]]
+
+    def test_an_exception_for_a_large_file_covers_only_that_version(self) -> None:
+        self.commit("bundle.js")
+        first = "x" * (scan.MAX_SOURCE_BYTES + 1)
+        (self.project / "bundle.js").write_text(first, encoding="utf-8")
+        before = self.ids("semgrep")
+        self.assertEqual(self.ids("semgrep"), before)
+        (self.project / "bundle.js").write_text(first + "\nanother version", encoding="utf-8")
+        self.assertNotEqual(self.ids("semgrep"), before)
+
+    def leak(self, *places: Tuple[str, str, int]) -> None:
+        """A Gitleaks report with a secret at each (commit, file, line)."""
+        report = json.loads(EMPTY)
+        report["runs"][0]["tool"]["driver"]["rules"] = [{"id": "aws-access-token", "shortDescription": {"text": "An AWS key"}}]
+        report["runs"][0]["results"] = [{
+            "ruleId": "aws-access-token", "message": {"text": f"a secret in {name} at commit {commit}"},
+            "partialFingerprints": {"commitSha": commit},
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": name}, "region": {"startLine": line, "endLine": line}}}],
+        } for commit, name, line in places]
+        self.answer("gitleaks", json.dumps(report))
+
+    def save(self, name: str, text: str) -> str:
+        """Commit `text` as `name` and return the commit."""
+        self.commit(name)
+        (self.project / name).write_text(text, encoding="utf-8")
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "add", "--all"], cwd=self.project, check=True)
+        subprocess.run(["git", *identity, "commit", "--quiet", "--no-verify", "--message", "x"], cwd=self.project, check=True)
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.project, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+    def test_the_id_of_a_secret_stands_for_that_secret(self) -> None:
+        name = "src/100% ä.js"
+        first = self.save(name, "key = FAKE-ONE\n")
+        moved = self.save(name, "// a line\n  key = FAKE-ONE\n")
+        other = self.save(name, "// a line\n  key = FAKE-TWO\n")
+        self.leak((first, name, 1))
+        accepted = self.ids("gitleaks")
+        self.assertEqual(len(accepted), 1)
+        self.leak((moved, name, 2), (first, name, 1))
+        self.assertEqual(self.ids("gitleaks"), accepted)
+        self.leak((moved, name, 2), (other, name, 2))  # another secret on the same line of a later commit
+        found = self.ids("gitleaks")
+        self.assertEqual(len(found), 2)
+        self.assertIn(accepted[0], found)
+        for file in [self.out / "gitleaks.sarif", self.project / ".sdlc/findings/ci-gitleaks.json"]:
+            self.assertNotIn("FAKE-", file.read_text(encoding="utf-8"))
+        location = json.loads((self.project / ".sdlc/findings/ci-gitleaks.json").read_text())["findings"][0]["location"]
+        self.assertEqual(location["path"], name)
+
+    def test_a_secret_whose_text_cannot_be_read_still_has_an_id(self) -> None:
+        commit = self.save("a.js", "one\n")
+        self.leak((commit, "gone.js", 1), (commit, "a.js", 9), ("0" * 40, "a.js", 9))
+        self.assertEqual(len(set(self.ids("gitleaks"))), 3)
+
+    def test_a_secret_without_its_place_is_an_error(self) -> None:
+        report = json.loads(result("aws-access-token"))
+        self.answer("gitleaks", json.dumps(report))
+        code, text = self.run_scan()
+        self.assertEqual(code, 2)
+        self.assertIn("does not name its commit", text)
 
     def notify(self, kind: str, text: str) -> None:
         report = json.loads(EMPTY)
