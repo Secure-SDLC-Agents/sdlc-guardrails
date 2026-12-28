@@ -28,6 +28,9 @@ image = next(part for part in sys.argv if "@sha256:" in part)
 name = next(name for name in {names!r} if name in image)
 with open(os.path.join(os.environ["STUB_DIR"], name + ".args"), "w") as handle:
     handle.write("\\n".join(sys.argv[1:]))
+source = next(part for part in sys.argv if part.endswith(":/src:ro"))[:-len(":/src:ro")]
+with open(os.path.join(os.environ["STUB_DIR"], name + ".mode"), "w") as handle:
+    handle.write(oct(os.stat(source).st_mode & 0o777))
 code, _, text = open(os.path.join(os.environ["STUB_DIR"], name)).read().partition("\\n")
 sys.stdout.write(text)
 sys.stderr.write("stub message")
@@ -204,6 +207,11 @@ class ScanTests(unittest.TestCase):
         found = {str(path.relative_to(target)) for path in target.rglob("*") if path.is_file()}
         self.assertEqual(found, {"tests/a.js", "vendor/b.min.js", "src/node_modules/c.js", "a:b/d.js", ".semgrepignore"})
         self.assertEqual((target / ".semgrepignore").read_bytes(), b"")
+
+    def test_the_container_can_read_the_copy(self) -> None:
+        # Without capabilities, root in the container cannot open another user's private folder on Linux.
+        self.run_scan()
+        self.assertEqual((self.stub / "semgrep.mode").read_text(encoding="utf-8"), "0o755")
 
     def test_a_source_file_too_large_for_semgrep_is_a_finding(self) -> None:
         for name in ("src/big file.JS", "data.json", "src/small.js"):

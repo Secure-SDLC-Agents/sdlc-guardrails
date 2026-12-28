@@ -229,6 +229,7 @@ def run_scanner(scanner: Scanner, image: str, project: Path, out: Path) -> Resul
             source, large = project, []
             if scanner.copy:
                 source = Path(tmp).resolve()
+                source.chmod(0o755)  # the container has no capability to open a private folder
                 large = copy_for_semgrep(project, source)
             done = subprocess.run(
                 docker_command(scanner, image, source), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
