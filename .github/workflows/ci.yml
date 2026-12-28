@@ -61,4 +61,4 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: ./.github/workflows/scan.yml
+    uses: $/.github/workflows/scan.yml

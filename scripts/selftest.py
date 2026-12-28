@@ -158,7 +158,32 @@ CLEAN = {
               - uses: actions/checkout@{CHECKOUT_SHA} # v7.0.1
                 with:
                   persist-credentials: false
+              - uses: $/.github/actions/hello
               - run: node --test
+          same-repository:
+            permissions:
+              contents: read
+            uses: $/.github/workflows/reuse.yml
+        """),
+    ".github/actions/hello/action.yml": textwrap.dedent("""\
+        name: hello
+        description: An action of the same repository
+        runs:
+          using: composite
+          steps:
+            - run: echo hello
+              shell: bash
+        """),
+    ".github/workflows/reuse.yml": textwrap.dedent("""\
+        name: reuse
+        on: workflow_call
+        permissions: {}
+        jobs:
+          hello:
+            name: Hello
+            runs-on: ubuntu-24.04
+            steps:
+              - run: echo hello
         """),
 }
 

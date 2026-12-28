@@ -119,7 +119,9 @@ SCANNERS = (
     )),
     Scanner("semgrep", "APPSEC", (
         "semgrep", "scan", "--config=p/default", "--sarif", "--metrics=off", "--disable-version-check",
-        "--disable-nosem", f"--max-target-bytes={MAX_SOURCE_BYTES}", "--timeout=10", "--timeout-threshold=3", "--quiet", ".",
+        "--disable-nosem", f"--max-target-bytes={MAX_SOURCE_BYTES}", "--timeout=10", "--timeout-threshold=3", "--quiet",
+        # zizmor checks this too, and unlike this rule it knows $/ (an action of the same repository).
+        "--exclude-rule=yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag", ".",
     ), network=True, copy=True),
     Scanner("osv-scanner", "APPSEC", (
         "scan", "source", "--recursive", "--format=sarif", "--config=/config/osv-scanner.toml",
@@ -132,6 +134,9 @@ SCANNERS = (
         "-config-file=/config/actionlint.yaml", "-format", "{{json .}}",
         # GitHub documents these properties of the job context; actionlint 1.7.12 does not know them yet.
         "-ignore", r'^property "workflow_(ref|sha|repository|file_path)" is not defined in object type \{check_run_id: ',
+        # The same for $/, GitHub's syntax for an action or a workflow of the same repository.
+        "-ignore", r'^reusable workflow call "\$/[^"@]+" at "uses" is not following the format ',
+        "-ignore", r'^specifying action "\$/[^"@]+" in invalid format ',
     ), ok_codes=(0, 1), needs=".github/workflows", to_sarif=actionlint_to_sarif),
 )
 

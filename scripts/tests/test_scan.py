@@ -306,7 +306,7 @@ class WorkflowTests(unittest.TestCase):
         for path in files:
             text = path.read_text(encoding="utf-8")
             for line in text.splitlines():
-                if "uses:" in line and "./.github/" not in line:
+                if "uses:" in line and "uses: $/.github/" not in line:
                     self.assertRegex(line, r"@[0-9a-f]{40} # v\d", path.name)
             self.assertEqual(text.count("actions/checkout@"), text.count("persist-credentials: false"), path.name)
 
