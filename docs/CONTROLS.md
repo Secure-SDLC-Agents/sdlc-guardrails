@@ -4,7 +4,7 @@ The control texts are in the [`sdlc-core` catalog](https://github.com/Secure-SDL
 
 | Control | Check in the catalog | Job | Tool |
 |---|---|---|---|
-| APPSEC-020 | `ci:secrets` | `scan.yml` / Scan | Gitleaks, full history |
+| APPSEC-020 | `ci:secrets` | `scan.yml` / Scan | Gitleaks, full history of the checked-out commit |
 | APPSEC-030 | `ci:sast` | `scan.yml` / Scan | Semgrep CE, `p/default` |
 | APPSEC-040 | `ci:sca` | `scan.yml` / Scan | OSV-Scanner |
 | CICD-001 | `ci:workflow-security` | `scan.yml` / Scan | zizmor, actionlint |

@@ -239,6 +239,10 @@ def main() -> int:
         first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=weak, stdout=subprocess.PIPE, check=True)
         commit(weak, {".gitleaksignore": first.stdout.decode().strip() + ":src/config.js:aws-access-token:1\n"}, "step 3")
         clean = build(work / "clean", [CLEAN])
+        # A secret on another branch is not part of this change, so the clean app must still pass.
+        subprocess.run(["git", "switch", "--quiet", "--create", "other"], cwd=clean, check=True)
+        commit(clean, {"src/other.js": WEAK_FIRST["src/config.js"]}, "other branch")
+        subprocess.run(["git", "switch", "--quiet", "main"], cwd=clean, check=True)
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             runs = [pool.submit(scan, project, core, work / f"out-{project.name}") for project in (weak, clean)]
             (weak_code, weak_text), (clean_code, clean_text) = [run.result() for run in runs]

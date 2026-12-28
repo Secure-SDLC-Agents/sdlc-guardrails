@@ -114,7 +114,8 @@ class Scanner:
 
 SCANNERS = (
     Scanner("gitleaks", "APPSEC", (
-        "git", "/src", "--config=/config/gitleaks.toml", "--gitleaks-ignore-path=/config", "--ignore-gitleaks-allow",
+        # HEAD: its whole history, but not the other branches. A secret there must not block this change.
+        "git", "/src", "--log-opts=--full-history HEAD", "--config=/config/gitleaks.toml", "--gitleaks-ignore-path=/config", "--ignore-gitleaks-allow",
         "--redact", "--no-banner", "--exit-code=0", "--report-format=sarif", "--report-path=-",
     )),
     Scanner("semgrep", "APPSEC", (
