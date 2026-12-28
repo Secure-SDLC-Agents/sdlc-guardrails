@@ -29,7 +29,7 @@ The scan does not decide this itself. It writes findings and asks `sdlc-gate` fr
 
 A leaked secret is always critical.
 
-**Accepting a risk.** Only `.sdlc/exceptions.yaml` does that, with an owner and an end date. Ignore comments (`nosemgrep`, `gitleaks:allow`, `zizmor: ignore`), ignore files (`.gitleaksignore`, `.semgrepignore`) and the scanners' config files in the application are not used, because a pull request could use them to hide its own problem.
+**Accepting a risk.** Only `.sdlc/exceptions.yaml` does that, with an owner and an end date. An exception names one finding by its id, and the id stands for the flagged code: it stays the same when the code moves, and changed code or another secret on the same line is a new finding. Ignore comments (`nosemgrep`, `gitleaks:allow`, `zizmor: ignore`), ignore files (`.gitleaksignore`, `.semgrepignore`) and the scanners' config files in the application are not used, because a pull request could use them to hide its own problem.
 
 Review every change under `.sdlc/` with care: a pull request can add an exception or lower the assurance level, and this scan then uses the new values.
 
@@ -78,7 +78,7 @@ python3 -m unittest discover -s scripts/tests       # with stand-ins for Docker 
 python3 scripts/selftest.py --core ../sdlc-core     # with the real scanners
 ```
 
-The self-test builds a weak and a clean application in a temporary folder. The weak one breaks every control and tries to hide it with each ignore file and comment. Every control must still block, and the clean one must pass.
+The self-test builds small applications in a temporary folder. A weak one breaks every control and tries to hide it with each ignore file and comment. Every control must still block, and a clean one must pass. A third application checks that an exception follows its code and covers nothing else.
 
 - **Scanner versions** are in [`scanners/Dockerfile`](scanners/Dockerfile), pinned by digest. Dependabot updates them.
 - **Severity and control per rule** are in [`scanners/control-maps/`](scanners/control-maps/).

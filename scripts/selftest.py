@@ -3,18 +3,21 @@
 
 Usage: selftest.py --core DIR [--work DIR]
 
-Builds two small linked applications in a temporary folder and runs scan.py on both:
+Builds three small linked applications in a temporary folder and runs scan.py on them:
   * weak  breaks every control once, and also tries to hide each problem with an ignore file, an
           ignore comment or a config file. Each control must still have a blocking finding.
   * clean has the same parts done right. Nothing may block.
+  * moved has a leaked key and a weak endpoint, each accepted by an exception. They stay accepted when
+          the code moves, and another key on the same line blocks.
 
-The weak app exists only while this runs, so this repository holds no vulnerable code, and the fake
-credential is assembled from fragments. Exit codes: 0 as expected, 1 not. Python 3.9+, stdlib only.
+The apps exist only while this runs, so this repository holds no vulnerable code, and the fake
+credentials are assembled from fragments. Exit codes: 0 as expected, 1 not. Python 3.9+, stdlib only.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime as dt
 import json
 import os
 import subprocess
@@ -22,10 +25,11 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 SCAN = Path(__file__).resolve().parent / "scan.py"
 FAKE_KEY = "AKIA" + "Q3E7" + "XWNL" + "5TZR" + "2VKB"
+OTHER_KEY = "AKIA" + "7MPL" + "2YGC" + "6FHD" + "3WSN"
 CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 # Semgrep skips these by default, and large files too.
 HIDDEN = ("tests/server.js", "vendor/server.js", "build/server.js", "src/node_modules/server.js", "src/server.min.js")
@@ -206,23 +210,60 @@ def build(folder: Path, commits: List[Dict[str, str]]) -> Path:
     return folder
 
 
-def scan(project: Path, core: Path, out: Path) -> Tuple[int, str]:
+def scan(project: Path, core: Path, out: Path, *options: str) -> Tuple[int, str]:
     env = {key: value for key, value in os.environ.items() if key != "GITHUB_STEP_SUMMARY"}
     env["REPO_VISIBILITY"] = "private"
     done = subprocess.run(
-        [sys.executable, str(SCAN), "--project", str(project), "--core", str(core), "--out", str(out)],
+        [sys.executable, str(SCAN), "--project", str(project), "--core", str(core), "--out", str(out), *options],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, check=False,
     )
     return done.returncode, done.stdout.decode("utf-8", "replace")
 
 
-def blocking(project: Path, core: Path) -> List[Tuple[str, str, str]]:
+def blocking(project: Path, core: Path) -> List[Dict[str, Any]]:
     done = subprocess.run(
         [sys.executable, str(core / "scripts" / "sdlc_gate.py"), "--project", str(project)],
         stdout=subprocess.PIPE, check=False,
     )
-    found = json.loads(done.stdout.decode("utf-8"))["findings"]["blocking"]
-    return [(Path(entry["file"]).stem, entry["control"], entry["location"]["path"]) for entry in found]
+    return json.loads(done.stdout.decode("utf-8"))["findings"]["blocking"]
+
+
+def exceptions(findings: List[Dict[str, Any]]) -> str:
+    today = dt.date.today()
+    entries = [textwrap.dedent(f"""\
+          - id: EXC-{number:03}
+            target:
+              finding: {finding["id"]}
+            reason: The self-test accepts this finding.
+            compensating_controls:
+              - The application exists only while the self-test runs
+            owner: selftest
+            approved_by: selftest
+            approved_on: "{today}"
+            expires_on: "{today + dt.timedelta(days=30)}"
+        """) for number, finding in enumerate(findings, start=1)]
+    return "schema: sdlc-exceptions/v1\nexceptions:\n" + textwrap.indent("".join(entries), "  ")
+
+
+def check_moved(work: Path, core: Path) -> List[str]:
+    """Accept two findings, move their code, then leak another key on the line of the accepted one."""
+    def key_file(key: str) -> str:
+        return f'// Moved down.\n  module.exports = {{ accessKeyId: "{key}" }};\n'
+
+    server = WEAK_SECOND["src/server.js"]
+    app = build(work / "moved", [{**LINKED, "src/config.js": key_file(FAKE_KEY).split("\n", 1)[1].lstrip(), "src/server.js": server}])
+    steps = []
+    code, text = scan(app, core, work / "out-moved", "--only", "gitleaks", "semgrep")
+    found = blocking(app, core) if code == 1 else []
+    steps.append((text, code == 1 and {entry["location"]["path"] for entry in found} == {"src/config.js", "src/server.js"}, "must block both files"))
+    commit(app, {".sdlc/exceptions.yaml": exceptions(found), "src/config.js": key_file(FAKE_KEY), "src/server.js": "// Moved\n// down.\n" + server}, "move")
+    code, text = scan(app, core, work / "out-moved", "--only", "gitleaks", "semgrep")
+    steps.append((text, code == 0, "must stay accepted when their code moves"))
+    commit(app, {"src/config.js": key_file(OTHER_KEY)}, "another key")
+    code, text = scan(app, core, work / "out-moved", "--only", "gitleaks")
+    new = [entry["location"]["path"] for entry in blocking(app, core)] if code == 1 else []
+    steps.append((text, new == ["src/config.js"], "must block another key on the same line"))
+    return [f"the accepted findings {rule} (moved app)\n{text}" for text, passed, rule in steps if not passed]
 
 
 def main() -> int:
@@ -243,20 +284,24 @@ def main() -> int:
         subprocess.run(["git", "switch", "--quiet", "--create", "other"], cwd=clean, check=True)
         commit(clean, {"src/other.js": WEAK_FIRST["src/config.js"]}, "other branch")
         subprocess.run(["git", "switch", "--quiet", "main"], cwd=clean, check=True)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            moved = pool.submit(check_moved, work, core)
             runs = [pool.submit(scan, project, core, work / f"out-{project.name}") for project in (weak, clean)]
             (weak_code, weak_text), (clean_code, clean_text) = [run.result() for run in runs]
         print(f"# weak app, exit code {weak_code}\n{weak_text}\n# clean app, exit code {clean_code}\n{clean_text}")
-        problems = []
+        problems = moved.result()
         if weak_code != 1:
             problems.append(f"the weak app must be blocked (exit code 1), got {weak_code}")
         if clean_code != 0:
             problems.append(f"the clean app must pass (exit code 0), got {clean_code}")
-        found = set(blocking(weak, core)) if weak_code in (0, 1) else set()
+        found = {
+            (Path(entry["file"]).stem, entry["control"], entry["location"]["path"])
+            for entry in (blocking(weak, core) if weak_code in (0, 1) else [])
+        }
         for scanner, control, path in EXPECTED:
             if (scanner, control, path) not in found:
                 problems.append(f"{scanner} did not block {path} on {control} in the weak app")
-    print("\n".join(f"FAIL: {problem}" for problem in problems) or "OK: every control blocks, and the clean app passes")
+    print("\n".join(f"FAIL: {problem}" for problem in problems) or "OK: every control blocks, the clean app passes, and exceptions follow their code")
     return 1 if problems else 0
 
 

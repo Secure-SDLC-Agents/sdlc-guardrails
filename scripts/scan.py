@@ -23,6 +23,11 @@ off, because a pull request could use them on itself. Only .sdlc/exceptions.yaml
 has an owner and an end date. A .gitleaksignore cannot be switched off, so an empty file is mounted
 over it.
 
+An exception names a finding by its id, which the converter builds from the flagged text. For a secret
+that text is in an old commit, and for a file that Semgrep did not scan it is the whole file, so this
+script gives the converter a hash of it. Another secret on the same line, or another version of the
+file, is then a new finding.
+
 Public repositories have public logs, so there the output holds counts only.
 
 Exit codes: 0 nothing blocks, 1 blocked, 2 a scanner or the setup failed. A scanner that did not
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -62,6 +68,7 @@ SOURCE_SUFFIXES = frozenset(
     ".c .cc .cjs .cpp .cs .cts .go .html .java .js .jsx .kt .mjs .mts .php .py .rb .rs .scala .sh .svelte .swift .tf .ts .tsx .vue".split()
 )
 NOT_SCANNED = "sdlc-not-scanned"
+LINE_HASH = "primaryLocationLineHash"  # the converter and GitHub code scanning identify a result by it
 TIMEOUT_RE = re.compile(r"^Timeout when running \S+ on (.+?):?\s*$", re.S)
 
 
@@ -183,7 +190,34 @@ def copy_for_semgrep(project: Path, target: Path) -> List[str]:
     return sorted(large)
 
 
-def add_not_scanned(report: Dict[str, Any], large: List[str]) -> int:
+def _hash(text: bytes) -> str:
+    return hashlib.sha256(text).hexdigest()[:16]
+
+
+def add_secret_hashes(report: Dict[str, Any], project: Path) -> None:
+    """Give every Gitleaks result a hash of the lines that hold the secret, read from its commit."""
+    files: Dict[Tuple[str, str], List[bytes]] = {}
+    for result in report["runs"][0].get("results") or []:
+        try:
+            place, hashes = result["locations"][0]["physicalLocation"], result["partialFingerprints"]
+            commit, name = str(hashes["commitSha"]), str(place["artifactLocation"]["uri"])
+            start = int(place["region"]["startLine"])
+            end = int(place["region"].get("endLine") or start)
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise ScanError("a gitleaks result does not name its commit, file and line") from None
+        if (commit, name) not in files:
+            done = subprocess.run(
+                ["git", "cat-file", "blob", f"{commit}:{name}"], cwd=project,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+            )
+            files[commit, name] = done.stdout.split(b"\n")
+        text = b" ".join(b" ".join(files[commit, name][max(0, start - 1):end]).split())
+        # Without the text, its place in the history identifies the secret.
+        hashes[LINE_HASH] = _hash(text or f"{commit}:{start}".encode())
+        place["artifactLocation"]["uri"] = quote(name)  # gitleaks does not encode it
+
+
+def add_not_scanned(report: Dict[str, Any], large: List[str], project: Path) -> int:
     """Add a result for every file Semgrep did not finish. Returns how many it read only in part."""
     run = report["runs"][0]
     reasons = {name: f"it is larger than {MAX_SOURCE_BYTES:,} bytes" for name in large}
@@ -198,6 +232,10 @@ def add_not_scanned(report: Dict[str, Any], large: List[str]) -> int:
         else:
             partly += 1
     if reasons:
+        hashes = {}
+        for name in reasons:
+            if (project / name).is_file():
+                hashes[name] = {"partialFingerprints": {LINE_HASH: _hash((project / name).read_bytes())}}
         title = "Semgrep did not scan this file"
         run["tool"]["driver"].setdefault("rules", []).append(
             {"id": NOT_SCANNED, "name": NOT_SCANNED, "shortDescription": {"text": title}, "defaultConfiguration": {"level": "error"}}
@@ -206,6 +244,7 @@ def add_not_scanned(report: Dict[str, Any], large: List[str]) -> int:
             "ruleId": NOT_SCANNED, "level": "error",
             "message": {"text": f"{title}, because {reason}. Split it, remove it, or accept it in .sdlc/exceptions.yaml."},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": quote(name)}, "region": {"startLine": 1}}}],
+            **hashes.get(name, {}),
         } for name, reason in sorted(reasons.items()))
     return partly
 
@@ -248,7 +287,9 @@ def run_scanner(scanner: Scanner, image: str, project: Path, out: Path) -> Resul
         if not isinstance(report, dict) or not report.get("runs"):
             raise ScanError("the report is not SARIF")
         if scanner.copy:
-            result.partly = add_not_scanned(report, large)
+            result.partly = add_not_scanned(report, large, project)
+        if scanner.name == "gitleaks":
+            add_secret_hashes(report, project)
         sarif = out / f"{scanner.name}.sarif"
         sarif.write_text(json.dumps(relative(report)), encoding="utf-8")
         result.counts = convert(scanner, sarif, project)
