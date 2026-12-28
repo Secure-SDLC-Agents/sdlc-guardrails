@@ -7,7 +7,7 @@ Reusable GitHub Actions workflows that run the fast security and quality checks 
 | `scan.yml` | Secrets in the full history of the change (Gitleaks), static analysis (Semgrep CE), known-vulnerable dependencies (OSV-Scanner), workflow security (zizmor, actionlint) | APPSEC-020, APPSEC-030, APPSEC-040, CICD-001 |
 | `node-quality.yml` | Lint, type check and unit tests of a Node application | TEST-001 |
 
-Status: v0.1 is in development. The deep and release tiers (CodeQL, image and IaC scans, SBOM, DAST) come later.
+Version 0.1 is the fast tier. The deep and release tiers (CodeQL, image and IaC scans, SBOM, DAST) come later. Its design and open risks are in the [spec](https://github.com/Secure-SDLC-Agents/sdlc-hub/blob/main/docs/specs/sdlc-guardrails.md).
 
 ## Use it
 
