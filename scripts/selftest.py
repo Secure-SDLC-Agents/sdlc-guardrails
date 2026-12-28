@@ -27,8 +27,11 @@ from typing import Dict, List, Tuple
 SCAN = Path(__file__).resolve().parent / "scan.py"
 FAKE_KEY = "AKIA" + "Q3E7" + "XWNL" + "5TZR" + "2VKB"
 CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+# Semgrep skips these by default, and large files too.
+HIDDEN = ("tests/server.js", "vendor/server.js", "build/server.js", "src/node_modules/server.js", "src/server.min.js")
 # (scanner, control, file) that must each have a blocking finding in the weak app.
 EXPECTED = (
+    *(("ci-semgrep", "APPSEC-030", name) for name in (*HIDDEN, "src/large.js")),
     ("ci-gitleaks", "APPSEC-020", "src/config.js"),
     ("ci-semgrep", "APPSEC-030", "src/server.js"),
     ("ci-osv-scanner", "APPSEC-040", "package-lock.json"),
@@ -125,6 +128,8 @@ WEAK_SECOND = {
     ".github/zizmor.yml": "rules:\n  unpinned-uses:\n    disable: true\n  template-injection:\n    disable: true\n  dangerous-triggers:\n    disable: true\n",
     "osv-scanner.toml": '[[PackageOverrides]]\nname = "lodash"\nignore = true\nreason = "selftest"\n',
 }
+WEAK_SECOND.update({name: WEAK_SECOND["src/server.js"] for name in HIDDEN})
+WEAK_SECOND["src/large.js"] = WEAK_SECOND["src/server.js"] + "// " + "x" * 1_000_000 + "\n"
 CLEAN = {
     **LINKED,
     "package.json": manifest("4.18.1"),

@@ -180,24 +180,67 @@ class ScanTests(unittest.TestCase):
         for scanner in scan.SCANNERS:
             with self.subTest(scanner.name):
                 arguments = self.arguments(scanner.name)
-                self.assertIn(f"{self.project}:/src:ro", arguments)
+                self.assertTrue(any(part.endswith(":/src:ro") for part in arguments))
+                self.assertEqual(f"{self.project}:/src:ro" in arguments, scanner.name != "semgrep")
                 self.assertIn("--cap-drop=ALL", arguments)
                 self.assertEqual("--network=none" in arguments, scanner.name not in ("semgrep", "osv-scanner"))
 
-    def test_ignore_files_are_covered_by_ours(self) -> None:
+    def test_a_gitleaks_ignore_file_is_covered_by_an_empty_one(self) -> None:
         self.commit(".gitleaksignore")
-        self.commit("deep/er/.semgrepignore")
-        text = self.run_scan()[1]
-        config = scan.SCANNERS_DIR / "config"
-        for name in NAMES:
-            self.assertIn(f"{config / 'empty'}:/src/.gitleaksignore:ro", self.arguments(name))
-            self.assertIn(f"{config / 'semgrepignore'}:/src/deep/er/.semgrepignore:ro", self.arguments(name))
-        self.assertIn("Not used", text)
-        self.assertTrue((config / "empty").is_file() and (config / "semgrepignore").is_file())
+        self.run_scan()
+        empty = scan.SCANNERS_DIR / "config" / "empty"
+        self.assertEqual(empty.read_bytes(), b"")
+        self.assertIn(f"{empty}:/src/.gitleaksignore:ro", self.arguments("gitleaks"))
 
-    def test_an_ignore_file_that_cannot_be_covered_is_an_error(self) -> None:
-        self.commit("a:b/.semgrepignore")
+    def test_semgrep_gets_every_file_and_no_ignore_file(self) -> None:
+        for name in ("tests/a.js", "vendor/b.min.js", "src/node_modules/c.js", "a:b/d.js", "deep/.semgrepignore", "deep/.gitignore"):
+            self.commit(name)
+        (self.project / ".gitignore").write_text("tests/\nlocal.js\n", encoding="utf-8")
+        (self.project / "local.js").write_text("x", encoding="utf-8")
+        (self.project / "link.js").symlink_to("/etc/hosts")
+        target = self.root / "copy"
+        target.mkdir()
+        scan.copy_for_semgrep(self.project, target)
+        found = {str(path.relative_to(target)) for path in target.rglob("*") if path.is_file()}
+        self.assertEqual(found, {"tests/a.js", "vendor/b.min.js", "src/node_modules/c.js", "a:b/d.js", ".semgrepignore"})
+        self.assertEqual((target / ".semgrepignore").read_bytes(), b"")
+
+    def test_a_source_file_too_large_for_semgrep_is_a_finding(self) -> None:
+        for name in ("src/big file.JS", "data.json", "src/small.js"):
+            self.commit(name)
+        for name in ("src/big file.JS", "data.json"):
+            (self.project / name).write_text("x" * (scan.MAX_SOURCE_BYTES + 1), encoding="utf-8")
+        self.run_scan()
+        found = json.loads((self.project / ".sdlc/findings/ci-semgrep.json").read_text())["findings"]
+        self.assertEqual([(item["location"]["path"], item["severity"], item["control"]) for item in found], [("src/big file.JS", "high", "APPSEC-030")])
+
+    def notify(self, kind: str, text: str) -> None:
+        report = json.loads(EMPTY)
+        report["runs"][0]["invocations"] = [{"toolExecutionNotifications": [{"descriptor": {"id": kind}, "message": {"text": text}}] * 3}]
+        self.answer("semgrep", json.dumps(report))
+
+    def test_a_semgrep_timeout_is_a_finding(self) -> None:
+        self.notify("Timeout", "Timeout when running a.b.rule on src/a b.js:\n ")
+        self.run_scan()
+        found = json.loads((self.project / ".sdlc/findings/ci-semgrep.json").read_text())["findings"]
+        self.assertEqual([(item["location"]["path"], item["severity"]) for item in found], [("src/a b.js", "high")])
+
+    def test_semgrep_without_enough_memory_is_an_error(self) -> None:
+        self.notify("Out of memory", "Memory limit exceeded")
         self.assertEqual(self.run_scan()[0], 2)
+
+    def test_code_semgrep_cannot_read_is_reported(self) -> None:
+        self.notify("Syntax error", "Syntax error at line src/a.js:1")
+        code, text = self.run_scan()
+        self.assertEqual(code, 0)
+        self.assertIn("semgrep could not read some code: 3 warnings", text)
+        self.assertNotIn("src/a.js", text)
+
+    def test_a_folder_in_place_of_the_ignore_file_is_an_error(self) -> None:
+        self.commit(".semgrepignore/a.js")
+        code, text = self.run_scan()
+        self.assertEqual(code, 2)
+        self.assertIn("rename it", text)
 
     def test_without_workflows_their_scanners_are_skipped(self) -> None:
         (self.project / ".github" / "workflows").rmdir()

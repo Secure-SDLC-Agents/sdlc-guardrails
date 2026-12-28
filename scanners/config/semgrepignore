@@ -1,8 +1,0 @@
-# Mounted over every .semgrepignore in the scanned repository, so a pull request cannot hide a file.
-# These folders hold code that somebody else wrote or that a build generated.
-node_modules/
-vendor/
-.venv/
-dist/
-build/
-*.min.js

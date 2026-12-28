@@ -33,7 +33,7 @@ A leaked secret is always critical.
 
 Review every change under `.sdlc/` with care: a pull request can add an exception or lower the assurance level, and this scan then uses the new values.
 
-**A scanner that fails is not a pass.** The job then ends with an error and names the scanner.
+**A scanner that fails is not a pass.** The job then ends with an error and names the scanner. A source file that Semgrep could not finish (above 1 MB, or a timeout) is a high finding: split it, remove it, or accept it with an exception. A project that commits its Yarn release (`.yarn/releases/`) needs such an exception, or can use Corepack.
 
 ## Where the results are
 
