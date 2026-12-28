@@ -1,0 +1,5 @@
+schema: sdlc-state/v1
+current_phase: implementation
+phases:
+  implementation:
+    status: in-progress

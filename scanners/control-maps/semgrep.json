@@ -1,0 +1,6 @@
+{
+  "rules": {
+    "*.md5-used-as-password": { "control": "APPSEC-030", "severity": "high" },
+    "*": "APPSEC-030"
+  }
+}

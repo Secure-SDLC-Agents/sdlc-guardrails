@@ -1,0 +1,23 @@
+# This repository runs its own guardrails, so it is linked like any other project.
+schema: sdlc-profile/v1
+app:
+  name: sdlc-guardrails
+  description: Reusable workflows that run the fast security and quality checks of SDLC Agents
+  type: [library]
+repository:
+  visibility: public
+stack:
+  language: python
+hosting:
+  cloud: none
+  runtime: none
+  environments: [prod]
+exposure: internet
+data:
+  classification: public
+  pii: false
+  payments: false
+  health: false
+ai:
+  uses_llm: false
+assurance_level: standard

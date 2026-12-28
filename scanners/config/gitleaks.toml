@@ -1,0 +1,3 @@
+# Used instead of a .gitleaks.toml in the scanned repository, so a pull request cannot switch a rule off.
+[extend]
+useDefault = true

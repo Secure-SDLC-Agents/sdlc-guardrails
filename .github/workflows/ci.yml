@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: unittest
+        run: python -m unittest discover -s scripts/tests -v
+
+  selftest:
+    name: Self-test with the real scanners
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Secure-SDLC-Agents/sdlc-core
+          ref: 18f8e9f243b65336e6fde4b95edb752c99be04c1 # sdlc--v0.1.0
+          path: core
+          persist-credentials: false
+      - name: Vendored files match their source
+        run: |
+          python3 core/scripts/check_vendored.py --source schemas/SOURCE
+          commit=$(sed -n 's/^template_commit: //p' scripts/SOURCE)
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/Secure-SDLC-Agents/sdlc-plugin-template/${commit}/scripts/sarif_to_findings.py" \
+            | cmp - scripts/sarif_to_findings.py
+      - name: Every control blocks, and a clean app passes
+        run: python3 scripts/selftest.py --core core
+
+  guardrails:
+    name: Guardrails on this repository
+    permissions:
+      contents: read
+      security-events: write
+    uses: $/.github/workflows/scan.yml
